@@ -1,0 +1,1160 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Học bài thôi — Tìm Bạn Học Cùng</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Font: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Leaflet.js (Bản đồ) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Firebase SDK (Auth + Firestore) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'hoc-bai-thoi-app';
+        window.fbState = { ready: false, db: null, auth: null, user: null, appId, fns: { doc, setDoc, collection, onSnapshot } };
+
+        async function initFirebase() {
+            if (typeof __firebase_config === 'undefined') {
+                console.warn('Chưa cấu hình Firebase, ứng dụng chạy ở chế độ lưu cục bộ (localStorage).');
+                return;
+            }
+            try {
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const app = initializeApp(firebaseConfig);
+                const auth = getAuth(app);
+                const db = getFirestore(app);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                window.fbState = {
+                    ready: true,
+                    db,
+                    auth,
+                    user: auth.currentUser,
+                    appId,
+                    fns: { doc, setDoc, collection, onSnapshot }
+                };
+
+                if (typeof window.startFirestoreSync === 'function') {
+                    window.startFirestoreSync();
+                }
+            } catch (err) {
+                console.error('Lỗi khởi tạo Firebase:', err);
+            }
+        }
+        initFirebase();
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+        #vn-map {
+            height: 260px;
+            width: 100%;
+            border-radius: 0.75rem;
+            z-index: 1;
+        }
+        .leaflet-container {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-medium shadow-lg transition-all duration-200 max-w-[90vw] text-center"></div>
+
+    <!-- ============================================================ -->
+    <!-- MÀN HÌNH 1: ĐĂNG NHẬP / ĐĂNG KÝ                              -->
+    <!-- ============================================================ -->
+    <section id="screen-auth" class="flex-1 flex items-center justify-center p-4">
+        <div class="w-full max-w-sm bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-5">
+            <div class="text-center space-y-1">
+                <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100/80 mb-1 shadow-xs">
+                    <!-- Biểu tượng 3 cây chụm lại trên hòn núi cao -->
+                    <svg class="w-9 h-9" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Ba cây chụm lại lên hòn núi cao">
+                        <path d="M8 38L20 20L27 30L31 24L40 38H8Z" fill="#c7d2fe"/>
+                        <path d="M20 20L24 26L18 28L20 20Z" fill="#e0e7ff"/>
+                        <path d="M16 32V25" stroke="#4f46e5" stroke-width="2" stroke-linecap="round"/>
+                        <path d="M16 17L11 26H21L16 17Z" fill="#10b981"/>
+                        <path d="M24 31V20" stroke="#4338ca" stroke-width="2.2" stroke-linecap="round"/>
+                        <path d="M24 10L17.5 22H30.5L24 10Z" fill="#059669"/>
+                        <path d="M32 32V25" stroke="#4f46e5" stroke-width="2" stroke-linecap="round"/>
+                        <path d="M32 17L27 26H37L32 17Z" fill="#34d399"/>
+                    </svg>
+                </div>
+                <h1 class="text-xl font-bold tracking-tight text-slate-900">Học bài thôi</h1>
+                <p class="text-[11px] text-slate-500 leading-relaxed max-w-[260px] mx-auto italic">“Một cây làm chẳng nên non,<br>ba cây chụm lại lên hòn núi cao”</p>
+            </div>
+
+            <!-- Tabs Đăng ký / Đăng nhập -->
+            <div class="grid grid-cols-2 p-1 bg-slate-100 rounded-xl text-xs font-medium">
+                <button id="tab-register" onclick="switchAuthMode('register')" class="py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition">Đăng ký mới</button>
+                <button id="tab-login" onclick="switchAuthMode('login')" class="py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition">Đăng nhập</button>
+            </div>
+
+            <form id="auth-form" onsubmit="handleAuthSubmit(event)" class="space-y-3">
+                <div id="field-name" class="space-y-1">
+                    <label class="text-[11px] font-medium text-slate-600">Tên hiển thị</label>
+                    <input id="auth-name" type="text" placeholder="VD: Minh Anh" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500">
+                </div>
+
+                <div class="space-y-1">
+                    <label class="text-[11px] font-medium text-slate-600">Email hoặc Số điện thoại</label>
+                    <input id="auth-contact" type="text" required placeholder="VD: minhanh@gmail.com hoặc 098..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500">
+                </div>
+
+                <div id="field-extra" class="space-y-3">
+                    <div class="space-y-1">
+                        <label class="text-[11px] font-medium text-slate-600">Khu vực của bạn</label>
+                        <select id="auth-zone" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
+                            <option value="thanhhoa">Thanh Hóa</option>
+                            <option value="hanoi">Hà Nội</option>
+                            <option value="danang">Đà Nẵng</option>
+                            <option value="quynhon">Quy Nhơn</option>
+                            <option value="hcm">TP. Hồ Chí Minh</option>
+                            <option value="cantho">Cần Thơ</option>
+                        </select>
+                    </div>
+
+                    <div class="space-y-1">
+                        <label class="text-[11px] font-medium text-slate-600">Chọn Avatar</label>
+                        <div class="flex gap-2 justify-between" id="emoji-picker">
+                            <button type="button" onclick="selectLoginEmoji('🎓')" class="emoji-opt w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-400 text-lg">🎓</button>
+                            <button type="button" onclick="selectLoginEmoji('📚')" class="emoji-opt w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-lg">📚</button>
+                            <button type="button" onclick="selectLoginEmoji('☕')" class="emoji-opt w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-lg">☕</button>
+                            <button type="button" onclick="selectLoginEmoji('🎧')" class="emoji-opt w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-lg">🎧</button>
+                            <button type="button" onclick="selectLoginEmoji('🌱')" class="emoji-opt w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-lg">🌱</button>
+                        </div>
+                    </div>
+                </div>
+
+                <button type="submit" id="auth-submit-btn" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition mt-2">
+                    Tạo tài khoản & Lấy ID
+                </button>
+            </form>
+        </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- MÀN HÌNH 2: SẢNH CHỌN (HUB)                                  -->
+    <!-- ============================================================ -->
+    <section id="screen-hub" class="hidden flex-1 flex flex-col max-w-md w-full mx-auto p-4 gap-4">
+        <header class="flex items-center justify-between bg-white rounded-2xl border border-slate-200/80 px-4 py-3">
+            <div class="flex items-center gap-3 min-w-0">
+                <span id="hub-avatar" class="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-lg shrink-0">🎓</span>
+                <div class="min-w-0">
+                    <p id="hub-name" class="text-sm font-semibold text-slate-900 truncate">Người dùng</p>
+                    <button onclick="copyUserId()" class="text-[11px] text-indigo-600 hover:underline font-medium">
+                        ID: <span id="hub-id">000001</span> 📋
+                    </button>
+                </div>
+            </div>
+            <button onclick="handleLogout()" class="text-xs text-slate-400 hover:text-rose-600 font-medium px-2 py-1 rounded-lg hover:bg-rose-50 transition">
+                Đăng xuất
+            </button>
+        </header>
+
+        <div class="grid grid-cols-2 gap-3">
+            <div class="bg-white rounded-2xl border border-slate-200/80 p-3 text-center">
+                <p class="text-[11px] text-slate-500">Chuỗi cá nhân</p>
+                <p class="text-lg font-bold text-slate-900 mt-0.5">🔥 <span id="hub-personal-streak">0</span> ngày</p>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200/80 p-3 text-center">
+                <p class="text-[11px] text-slate-500">Chuỗi nhóm</p>
+                <p class="text-lg font-bold text-slate-900 mt-0.5">🤝 <span id="hub-group-streak">0</span> ngày</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+            <button onclick="enterStudyRoom('Phòng tự học tập trung', selectedVibe, 'Chế độ tự học')" class="p-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-left space-y-2 transition shadow-sm">
+                <span class="text-xl">⏱️</span>
+                <div>
+                    <p class="text-sm font-semibold">Vào phòng học</p>
+                    <p class="text-[11px] text-slate-300">Đồng hồ • Mic • Mục tiêu</p>
+                </div>
+            </button>
+            <button onclick="switchHubTab('friends')" class="p-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200/80 text-slate-900 text-left space-y-2 transition shadow-xs">
+                <span class="text-xl">🧭</span>
+                <div>
+                    <p class="text-sm font-semibold">Tìm bạn & Bản đồ</p>
+                    <p class="text-[11px] text-slate-500">Người thật • Cafe đối tác</p>
+                </div>
+            </button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-4">
+            <div class="grid grid-cols-2 p-1 bg-slate-100 rounded-xl text-xs font-medium">
+                <button id="hub-tab-friends" onclick="switchHubTab('friends')" class="py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition">Bạn bè</button>
+                <button id="hub-tab-map" onclick="switchHubTab('map')" class="py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition">Bản đồ VN</button>
+            </div>
+
+            <div id="hub-panel-friends" class="space-y-3">
+                <button id="btn-quick-match" onclick="quickMatch()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">
+                    ⚡ Ghép nhanh 10 giây
+                </button>
+
+                <div class="pt-2 border-t border-slate-100 space-y-2">
+                    <div class="flex gap-1.5">
+                        <input id="private-room-code-input" type="text" maxlength="4" inputmode="numeric" placeholder="Mã phòng 4 số" class="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400">
+                        <button onclick="joinPrivateRoom()" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition shrink-0">Vào</button>
+                    </div>
+                    <button onclick="createPrivateRoom()" class="w-full py-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 text-xs font-medium transition">
+                        + Tạo phòng riêng
+                    </button>
+                </div>
+
+                <div class="pt-2 border-t border-slate-100 space-y-2">
+                    <input id="friend-search" oninput="renderFriends()" type="text" placeholder="Tìm bạn thật theo Tên hoặc ID (000001)..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400">
+                    <div id="friends-list" class="divide-y divide-slate-100"></div>
+                </div>
+            </div>
+
+            <div id="hub-panel-map" class="hidden space-y-3">
+                <div class="flex gap-2">
+                    <select id="map-zone-select" onchange="changeMapZone()" class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs bg-white">
+                        <option value="thanhhoa">Thanh Hóa</option>
+                        <option value="hanoi">Hà Nội</option>
+                        <option value="danang">Đà Nẵng</option>
+                        <option value="quynhon">Quy Nhơn</option>
+                        <option value="hcm">TP. Hồ Chí Minh</option>
+                        <option value="cantho">Cần Thơ</option>
+                    </select>
+                    <button onclick="useMyGPS()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition shrink-0">🎯 GPS</button>
+                </div>
+
+                <div class="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>Bán kính tìm kiếm</span>
+                    <span class="font-semibold text-slate-800"><span id="radius-val">5</span> km</span>
+                </div>
+                <input id="radius-slider" type="range" min="1" max="50" value="5" oninput="updateRadius(this.value)" class="w-full accent-indigo-600">
+
+                <div id="vn-map" class="border border-slate-200"></div>
+
+                <button onclick="openCafeModal()" class="w-full py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition">
+                    ☕ Đăng ký hiển thị quán cafe (50.000đ/tháng)
+                </button>
+
+                <div id="nearby-list" class="divide-y divide-slate-100"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- MÀN HÌNH 3: PHÒNG HỌC                                        -->
+    <!-- ============================================================ -->
+    <section id="screen-room" class="hidden flex-1 flex flex-col max-w-md w-full mx-auto p-4 gap-4 pb-20">
+        <header class="flex items-center justify-between bg-white rounded-2xl border border-slate-200/80 px-4 py-3">
+            <button onclick="leaveRoom()" class="text-xs font-medium text-slate-500 hover:text-slate-900">← Rời phòng</button>
+            <div class="text-center min-w-0 px-2">
+                <p id="room-title" class="text-sm font-semibold text-slate-900 truncate">Phòng học</p>
+                <p id="room-partner" class="text-[11px] text-slate-500 truncate">Chế độ tự học</p>
+            </div>
+            <button onclick="copyCurrentRoomCode()" class="text-xs text-indigo-600 font-medium hover:underline">Mã</button>
+        </header>
+
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-5 text-center space-y-4">
+            <div class="flex items-center justify-center gap-2">
+                <span id="room-vibe-badge" class="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-medium">Im lặng tập trung</span>
+                <button onclick="toggleTimerConfig()" class="text-[11px] text-slate-400 hover:text-slate-700">⚙️ Chỉnh giờ</button>
+            </div>
+
+            <div id="timer-config" class="hidden flex items-center justify-center gap-2 pt-1">
+                <input id="custom-minutes" type="number" min="1" max="180" value="25" class="w-16 px-2 py-1 rounded-lg border border-slate-200 text-xs text-center">
+                <span class="text-xs text-slate-500">phút</span>
+                <button onclick="applyCustomTime()" class="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-medium">Áp dụng</button>
+            </div>
+
+            <div id="timer-display" class="text-5xl font-bold tracking-tight text-slate-900 tabular-nums">25:00</div>
+
+            <div class="space-y-1 text-left">
+                <div class="flex justify-between text-[11px] text-slate-500">
+                    <span>🔥 Mốc giữ chuỗi hôm nay</span>
+                    <span><span id="focus-min-done">0</span>/20 phút</span>
+                </div>
+                <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div id="streak-progress-bar" class="h-full bg-amber-400 rounded-full transition-all" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-center gap-2 pt-1">
+                <button id="btn-timer-toggle" onclick="toggleTimer()" class="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition">Bắt đầu</button>
+                <button onclick="resetTimer()" class="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm transition" title="Đặt lại">↺</button>
+                <button id="btn-mic" onclick="toggleMic()" class="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm transition" title="Bật/tắt Mic">🎙️</button>
+            </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
+            <h2 class="text-xs font-semibold text-slate-900 uppercase tracking-wider">Mục tiêu phiên học</h2>
+            <form onsubmit="addGoal(event)" class="flex gap-2">
+                <input id="goal-input" type="text" placeholder="Thêm 1 việc cần hoàn thành..." class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400">
+                <button type="submit" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">+</button>
+            </form>
+            <ul id="goals-list" class="space-y-1.5"></ul>
+        </div>
+
+        <button onclick="toggleChatPanel()" class="fixed bottom-5 right-5 w-12 h-12 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg flex items-center justify-center text-xl z-40 transition">
+            💬
+        </button>
+
+        <div id="chat-panel" class="hidden fixed bottom-20 right-4 w-[calc(100vw-2rem)] max-w-xs bg-white rounded-2xl border border-slate-200 shadow-xl z-40 flex flex-col overflow-hidden" style="height: 360px;">
+            <div class="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <span class="text-xs font-semibold text-slate-800">Tin nhắn phòng</span>
+                <button onclick="toggleChatPanel()" class="text-slate-400 hover:text-slate-700 text-sm">✕</button>
+            </div>
+            <div id="chat-messages" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+            <div class="px-2 py-1 border-t border-slate-100 flex gap-1.5 overflow-x-auto text-sm">
+                <button type="button" onclick="appendEmoji('🔥')" class="hover:scale-110 transition">🔥</button>
+                <button type="button" onclick="appendEmoji('💪')" class="hover:scale-110 transition">💪</button>
+                <button type="button" onclick="appendEmoji('📚')" class="hover:scale-110 transition">📚</button>
+                <button type="button" onclick="appendEmoji('☕')" class="hover:scale-110 transition">☕</button>
+                <button type="button" onclick="appendEmoji('👏')" class="hover:scale-110 transition">👏</button>
+                <button type="button" onclick="appendEmoji('✅')" class="hover:scale-110 transition">✅</button>
+            </div>
+            <form onsubmit="sendChatMessage(event)" class="p-2 border-t border-slate-100 flex gap-1.5">
+                <input id="chat-input" type="text" placeholder="Nhập tin nhắn..." class="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400">
+                <button type="submit" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-medium">Gửi</button>
+            </form>
+        </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- MODAL ĐĂNG KÝ QUÁN CAFE ĐỐI TÁC (50K/THÁNG)                 -->
+    <!-- ============================================================ -->
+    <div id="cafe-modal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="w-full max-w-sm bg-white rounded-2xl p-5 space-y-4 shadow-xl">
+            <div class="flex items-center justify-between">
+                <h3 class="text-sm font-bold text-slate-900">☕ Đăng ký quán cafe đối tác</h3>
+                <button onclick="closeCafeModal()" class="text-slate-400 hover:text-slate-700">✕</button>
+            </div>
+            <form onsubmit="submitPartnerCafe(event)" class="space-y-3">
+                <input id="cafe-name" type="text" required placeholder="Tên quán cafe" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">
+                <select id="cafe-zone" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
+                    <option value="thanhhoa">Thanh Hóa</option>
+                    <option value="hanoi">Hà Nội</option>
+                    <option value="danang">Đà Nẵng</option>
+                    <option value="quynhon">Quy Nhơn</option>
+                    <option value="hcm">TP. Hồ Chí Minh</option>
+                    <option value="cantho">Cần Thơ</option>
+                </select>
+                <div class="grid grid-cols-2 gap-2">
+                    <input id="cafe-seats" type="number" min="1" value="12" placeholder="Số ghế trống" class="px-3 py-2 rounded-xl border border-slate-200 text-xs">
+                    <select id="cafe-vibe" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
+                        <option value="Im lặng tập trung">Im lặng</option>
+                        <option value="Bật cam + Lo-fi">Lo-fi chill</option>
+                        <option value="Trao đổi bài">Trao đổi bài</option>
+                    </select>
+                </div>
+
+                <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs space-y-1">
+                    <p class="font-semibold text-amber-900">Phí hiển thị: 50.000đ / tháng</p>
+                    <p class="text-amber-800">Ngân hàng: <strong>MB Bank</strong></p>
+                    <div class="flex items-center justify-between pt-0.5">
+                        <span class="text-amber-900 font-bold tracking-wide">STK: 0987944837</span>
+                        <button type="button" onclick="copyBankAccount()" class="px-2 py-0.5 rounded bg-amber-200/80 hover:bg-amber-300 text-amber-900 text-[11px] font-semibold">Sao chép</button>
+                    </div>
+                </div>
+
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+                    Tôi đã chuyển khoản & Hiển thị quán
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const KEYS = {
+            ACCOUNTS: 'sb_accounts',
+            NEXT_ID: 'sb_next_id',
+            SESSION: 'sb_session',
+            STATS: 'sb_stats',
+            FRIENDS: 'sb_friends',
+            PARTNER_CAFES: 'sb_partner_cafes',
+            GOALS: 'sb_goals'
+        };
+
+        const ZONES = {
+            thanhhoa: { name: 'Thanh Hóa', lat: 19.8067, lng: 105.7852 },
+            hanoi: { name: 'Hà Nội', lat: 21.0285, lng: 105.8542 },
+            danang: { name: 'Đà Nẵng', lat: 16.0544, lng: 108.2022 },
+            quynhon: { name: 'Quy Nhơn', lat: 13.7829, lng: 109.2197 },
+            hcm: { name: 'TP.HCM', lat: 10.8231, lng: 106.6297 },
+            cantho: { name: 'Cần Thơ', lat: 10.0452, lng: 105.7469 }
+        };
+
+        function load(k, fallback) {
+            try {
+                const raw = localStorage.getItem(k);
+                return raw ? JSON.parse(raw) : fallback;
+            } catch {
+                return fallback;
+            }
+        }
+        function save(k, val) {
+            try { localStorage.setItem(k, JSON.stringify(val)); } catch {}
+        }
+
+        function esc(s) {
+            return String(s || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const el = document.getElementById('toast');
+            if (!el) return;
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+        }
+
+        let accounts = load(KEYS.ACCOUNTS, {});
+        let user = load(KEYS.SESSION, null);
+        let stats = load(KEYS.STATS, {
+            personalStreak: 0,
+            groupStreak: 0,
+            todayDate: '',
+            todayFocusSec: 0,
+            lastPersonalStreakDate: '',
+            lastGroupStreakDate: ''
+        });
+        let friends = load(KEYS.FRIENDS, []);
+        let partnerCafes = load(KEYS.PARTNER_CAFES, []);
+        let goals = load(KEYS.GOALS, []);
+
+        let authMode = 'register';
+        let selectedEmoji = '🎓';
+        let selectedVibe = 'Im lặng tập trung';
+        let currentRoomName = 'general';
+        let currentPartnerLabel = 'Chế độ tự học';
+        let currentPrivateRoomCode = null;
+
+        function showScreen(name) {
+            ['auth', 'hub', 'room'].forEach(id => {
+                const el = document.getElementById('screen-' + id);
+                if (el) el.classList.toggle('hidden', id !== name);
+            });
+            if (name === 'hub') {
+                updateHubUI();
+                renderFriends();
+                autoLocateUser();
+            }
+        }
+
+        function switchAuthMode(mode) {
+            authMode = mode;
+            const isReg = mode === 'register';
+            document.getElementById('field-name').classList.toggle('hidden', !isReg);
+            document.getElementById('field-extra').classList.toggle('hidden', !isReg);
+            document.getElementById('auth-submit-btn').textContent = isReg ? 'Tạo tài khoản & Lấy ID' : 'Đăng nhập';
+            document.getElementById('tab-register').className = isReg
+                ? 'py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition'
+                : 'py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition';
+            document.getElementById('tab-login').className = !isReg
+                ? 'py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition'
+                : 'py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition';
+        }
+
+        function selectLoginEmoji(emoji) {
+            selectedEmoji = emoji;
+            document.querySelectorAll('.emoji-opt').forEach(btn => {
+                const active = btn.textContent.trim() === emoji;
+                btn.className = active
+                    ? 'emoji-opt w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-400 text-lg'
+                    : 'emoji-opt w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-lg';
+            });
+        }
+
+        function getNextAccountId() {
+            const current = Number(localStorage.getItem(KEYS.NEXT_ID) || '1');
+            localStorage.setItem(KEYS.NEXT_ID, String(current + 1));
+            return String(current).padStart(6, '0');
+        }
+
+        function handleAuthSubmit(e) {
+            e.preventDefault();
+            const contact = document.getElementById('auth-contact').value.trim().toLowerCase();
+            if (!contact) return;
+
+            if (authMode === 'register') {
+                if (accounts[contact]) {
+                    showToast('Email/SĐT này đã tồn tại, hãy chuyển sang Đăng nhập!');
+                    return;
+                }
+                const name = document.getElementById('auth-name').value.trim() || 'Học viên';
+                const zone = document.getElementById('auth-zone').value;
+                const newAcc = {
+                    id: getNextAccountId(),
+                    name,
+                    contact,
+                    zone,
+                    avatar: selectedEmoji
+                };
+                accounts[contact] = newAcc;
+                save(KEYS.ACCOUNTS, accounts);
+                syncAccountToFirestore(newAcc);
+                user = newAcc;
+                save(KEYS.SESSION, user);
+                showToast(`Chào ${name}! ID của bạn là ${newAcc.id}`);
+                showScreen('hub');
+            } else {
+                const found = accounts[contact];
+                if (!found) {
+                    showToast('Không tìm thấy tài khoản này. Hãy đăng ký mới!');
+                    return;
+                }
+                user = found;
+                save(KEYS.SESSION, user);
+                showToast(`Chào mừng trở lại, ${found.name}!`);
+                showScreen('hub');
+            }
+        }
+
+        function handleLogout() {
+            user = null;
+            localStorage.removeItem(KEYS.SESSION);
+            showScreen('auth');
+            switchAuthMode('login');
+        }
+
+        function copyUserId() {
+            if (!user) return;
+            const t = document.createElement('input');
+            t.value = user.id;
+            document.body.appendChild(t);
+            t.select();
+            document.execCommand('copy');
+            document.body.removeChild(t);
+            showToast(`Đã sao chép ID: ${user.id}`);
+        }
+
+        function updateHubUI() {
+            if (!user) return;
+            document.getElementById('hub-avatar').textContent = user.avatar || '🎓';
+            document.getElementById('hub-name').textContent = user.name;
+            document.getElementById('hub-id').textContent = user.id;
+            document.getElementById('hub-personal-streak').textContent = stats.personalStreak || 0;
+            document.getElementById('hub-group-streak').textContent = stats.groupStreak || 0;
+        }
+
+        function switchHubTab(tab) {
+            const isFriends = tab === 'friends';
+            document.getElementById('hub-panel-friends').classList.toggle('hidden', !isFriends);
+            document.getElementById('hub-panel-map').classList.toggle('hidden', isFriends);
+            document.getElementById('hub-tab-friends').className = isFriends
+                ? 'py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition'
+                : 'py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition';
+            document.getElementById('hub-tab-map').className = !isFriends
+                ? 'py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition'
+                : 'py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition';
+            if (!isFriends) {
+                setTimeout(() => initMap(), 60);
+            }
+        }
+
+        function renderFriends() {
+            const el = document.getElementById('friends-list');
+            if (!el) return;
+            const q = (document.getElementById('friend-search')?.value || '').trim().toLowerCase();
+            const realUsers = Object.values(accounts)
+                .filter(a => user && a.id !== user.id)
+                .map(a => {
+                    const rel = friends.find(f => f.id === a.id);
+                    return { ...a, status: rel ? rel.status : 'none' };
+                });
+
+            const list = realUsers.filter(f =>
+                !q || f.name.toLowerCase().includes(q) || f.id.toLowerCase().includes(q)
+            );
+
+            if (list.length === 0) {
+                el.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">Chưa có người dùng thật nào khác đăng ký. Bạn có thể tạo thêm tài khoản để thử kết bạn nhé!</p>`;
+                return;
+            }
+
+            el.innerHTML = list.map(f => {
+                const btn = f.status === 'pending'
+                    ? `<span class="text-[11px] text-slate-400 font-medium">Đã gửi</span>`
+                    : `<button onclick="sendFriendRequest('${esc(f.id)}')" class="px-3 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold">Kết bạn</button>`;
+                return `
+                    <div class="flex items-center justify-between gap-2 py-2.5">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <span class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-sm shrink-0">${esc(f.avatar || '🎓')}</span>
+                            <div class="min-w-0">
+                                <p class="text-xs font-semibold text-slate-800 truncate">${esc(f.name)}</p>
+                                <p class="text-[11px] text-slate-400">#${esc(f.id)} • ${ZONES[f.zone]?.name || 'VN'}</p>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            ${btn}
+                            <button onclick="enterStudyRoom('Phòng học cùng ${esc(f.name)}', '${esc(selectedVibe)}', '${esc(f.name)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium">Học</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function sendFriendRequest(id) {
+            const acc = Object.values(accounts).find(a => a.id === id);
+            if (!acc) return;
+            const existing = friends.find(x => x.id === id);
+            if (existing) existing.status = 'pending';
+            else friends.push({ id: acc.id, status: 'pending' });
+            save(KEYS.FRIENDS, friends);
+            renderFriends();
+            showToast(`Đã gửi lời mời tới ${acc.name} (#${acc.id})`);
+        }
+
+        function quickMatch() {
+            const others = Object.values(accounts).filter(a => user && a.id !== user.id);
+            if (others.length > 0) {
+                const partner = others[Math.floor(Math.random() * others.length)];
+                enterStudyRoom(`Phòng ghép nhanh • ${partner.name}`, selectedVibe, partner.name);
+            } else {
+                enterStudyRoom('Phòng tập trung', selectedVibe, 'Đang chờ bạn học...');
+            }
+        }
+
+        function createPrivateRoom() {
+            const code = String(Math.floor(1000 + Math.random() * 9000));
+            currentPrivateRoomCode = code;
+            enterStudyRoom(`Phòng riêng #${code}`, selectedVibe, `Mã phòng: ${code}`);
+            showToast(`🔒 Đã tạo phòng riêng! Mã: ${code}`);
+        }
+
+        function joinPrivateRoom() {
+            const raw = document.getElementById('private-room-code-input')?.value || '';
+            const code = raw.replace(/\D/g, '').slice(0, 4);
+            if (code.length !== 4) {
+                showToast('Vui lòng nhập đúng mã gồm 4 chữ số!');
+                return;
+            }
+            currentPrivateRoomCode = code;
+            enterStudyRoom(`Phòng riêng #${code}`, selectedVibe, `Mã phòng: ${code}`);
+            showToast(`Đã vào phòng riêng #${code}`);
+        }
+
+        function copyCurrentRoomCode() {
+            if (!currentPrivateRoomCode) {
+                showToast('Hãy tạo phòng riêng để lấy mã 4 số.');
+                return;
+            }
+            const t = document.createElement('input');
+            t.value = currentPrivateRoomCode;
+            document.body.appendChild(t);
+            t.select();
+            document.execCommand('copy');
+            document.body.removeChild(t);
+            showToast(`Đã sao chép mã phòng: ${currentPrivateRoomCode}`);
+        }
+
+        let map = null;
+        let radiusCircle = null;
+        let userMarker = null;
+        let hasAutoLocated = false;
+        let centerLat = ZONES.thanhhoa.lat;
+        let centerLng = ZONES.thanhhoa.lng;
+        let nearbyRadius = 5;
+        let cafeMarkers = [];
+
+        function haversine(lat1, lon1, lat2, lon2) {
+            const R = 6371;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function initMap() {
+            const mapEl = document.getElementById('vn-map');
+            if (!mapEl) return;
+            if (!map) {
+                map = L.map('vn-map').setView([centerLat, centerLng], 12);
+                L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+                    attribution: '&copy; Esri &mdash; Source: Esri, HERE, Garmin, USGS',
+                    maxZoom: 19
+                }).addTo(map);
+                radiusCircle = L.circle([centerLat, centerLng], {
+                    color: '#4f46e5',
+                    fillColor: '#6366f1',
+                    fillOpacity: 0.12,
+                    radius: nearbyRadius * 1000
+                }).addTo(map);
+                updateUserMarker();
+            } else {
+                map.setView([centerLat, centerLng], 13);
+                radiusCircle.setLatLng([centerLat, centerLng]);
+                updateUserMarker();
+                map.invalidateSize();
+            }
+            renderNearby();
+        }
+
+        function updateUserMarker() {
+            if (!map) return;
+            if (userMarker) {
+                userMarker.setLatLng([centerLat, centerLng]);
+            } else {
+                userMarker = L.circleMarker([centerLat, centerLng], {
+                    radius: 8,
+                    color: '#ffffff',
+                    weight: 2.5,
+                    fillColor: '#2563eb',
+                    fillOpacity: 1
+                }).addTo(map).bindPopup('<b>📍 Vị trí của bạn</b>');
+            }
+        }
+
+        function autoLocateUser(silent = true) {
+            if (hasAutoLocated && silent) return;
+            if (!navigator.geolocation) {
+                if (!silent) showToast('Trình duyệt không hỗ trợ GPS.');
+                return;
+            }
+            hasAutoLocated = true;
+            navigator.geolocation.getCurrentPosition(pos => {
+                centerLat = pos.coords.latitude;
+                centerLng = pos.coords.longitude;
+                if (map) {
+                    map.setView([centerLat, centerLng], 13);
+                    radiusCircle.setLatLng([centerLat, centerLng]);
+                    updateUserMarker();
+                }
+                renderNearby();
+                showToast('📍 Đã định vị vị trí của bạn để tìm quán cafe gần nhất!');
+            }, () => {
+                if (!silent) showToast('Không lấy được quyền vị trí. Bạn có thể chọn khu vực thủ công.');
+            }, { enableHighAccuracy: true, timeout: 8000 });
+        }
+
+        function changeMapZone() {
+            const key = document.getElementById('map-zone-select').value;
+            const z = ZONES[key] || ZONES.thanhhoa;
+            centerLat = z.lat;
+            centerLng = z.lng;
+            if (map) {
+                map.setView([centerLat, centerLng], 12);
+                radiusCircle.setLatLng([centerLat, centerLng]);
+                updateUserMarker();
+            }
+            renderNearby();
+        }
+
+        function updateRadius(val) {
+            nearbyRadius = Number(val);
+            document.getElementById('radius-val').textContent = nearbyRadius;
+            if (radiusCircle) radiusCircle.setRadius(nearbyRadius * 1000);
+            renderNearby();
+        }
+
+        function useMyGPS() {
+            autoLocateUser(false);
+        }
+
+        function renderNearby() {
+            const el = document.getElementById('nearby-list');
+            if (!el) return;
+
+            cafeMarkers.forEach(m => map && map.removeLayer(m));
+            cafeMarkers = [];
+
+            const spots = partnerCafes
+                .map(c => ({
+                    ...c,
+                    dist: haversine(centerLat, centerLng, c.lat, c.lng).toFixed(1)
+                }))
+                .filter(c => Number(c.dist) <= nearbyRadius)
+                .sort((a, b) => Number(a.dist) - Number(b.dist));
+
+            if (map) {
+                spots.forEach(s => {
+                    const m = L.marker([s.lat, s.lng]).addTo(map)
+                        .bindPopup(`<b>⭐ ${esc(s.name)}</b><br/>${esc(s.vibe)} • ${s.seats} ghế`);
+                    cafeMarkers.push(m);
+                });
+            }
+
+            if (spots.length === 0) {
+                el.innerHTML = `<p class="py-5 text-center text-xs text-slate-400">Chưa có quán đối tác trong ${nearbyRadius}km.</p>`;
+                return;
+            }
+
+            el.innerHTML = spots.map(s => `
+                <div class="py-2.5 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="text-xs font-semibold text-slate-800 truncate">⭐ ${esc(s.name)}</p>
+                        <p class="text-[11px] text-slate-400">${s.dist} km • ${esc(s.vibe)} • ${s.seats} ghế</p>
+                    </div>
+                    <button onclick="enterStudyRoom('${esc(s.name)}', '${esc(s.vibe)}', 'Nhóm tại ${esc(s.name)}')" class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold shrink-0">
+                        Vào học
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        function openCafeModal() {
+            document.getElementById('cafe-modal').classList.remove('hidden');
+        }
+        function closeCafeModal() {
+            document.getElementById('cafe-modal').classList.add('hidden');
+        }
+        function copyBankAccount() {
+            const t = document.createElement('input');
+            t.value = '0987944837';
+            document.body.appendChild(t);
+            t.select();
+            document.execCommand('copy');
+            document.body.removeChild(t);
+            showToast('Đã sao chép STK MB Bank: 0987944837');
+        }
+        function submitPartnerCafe(e) {
+            e.preventDefault();
+            const name = document.getElementById('cafe-name').value.trim();
+            const zoneKey = document.getElementById('cafe-zone').value;
+            const z = ZONES[zoneKey] || ZONES.thanhhoa;
+            const seats = Number(document.getElementById('cafe-seats').value) || 10;
+            const vibe = document.getElementById('cafe-vibe').value;
+            if (!name) return;
+
+            const newCafe = {
+                id: Date.now(),
+                name,
+                zone: zoneKey,
+                lat: z.lat + (Math.random() - 0.5) * 0.015,
+                lng: z.lng + (Math.random() - 0.5) * 0.015,
+                seats,
+                vibe
+            };
+            partnerCafes.push(newCafe);
+            save(KEYS.PARTNER_CAFES, partnerCafes);
+            syncCafeToFirestore(newCafe);
+            closeCafeModal();
+            document.getElementById('cafe-name').value = '';
+            renderNearby();
+            showToast('Đã đăng ký hiển thị quán cafe đối tác!');
+        }
+
+        let timerDuration = 25 * 60;
+        let timerLeft = timerDuration;
+        let timerRunning = false;
+        let timerInterval = null;
+        let micOn = false;
+        let roomMessages = [];
+
+        function enterStudyRoom(roomName, vibe, partner) {
+            currentRoomName = roomName || 'Phòng học';
+            currentPartnerLabel = partner || 'Chế độ tự học';
+            document.getElementById('room-title').textContent = currentRoomName;
+            document.getElementById('room-partner').textContent = currentPartnerLabel;
+            document.getElementById('room-vibe-badge').textContent = vibe || 'Im lặng tập trung';
+            renderGoals();
+            renderTimer();
+            updateStreakUI();
+            subscribeRoomChat(currentRoomName);
+            renderChat();
+            showScreen('room');
+        }
+
+        function leaveRoom() {
+            pauseTimer();
+            showScreen('hub');
+        }
+
+        function toggleTimerConfig() {
+            document.getElementById('timer-config').classList.toggle('hidden');
+        }
+
+        function applyCustomTime() {
+            const mins = Math.max(1, Math.min(180, Number(document.getElementById('custom-minutes').value) || 25));
+            pauseTimer();
+            timerDuration = mins * 60;
+            timerLeft = timerDuration;
+            renderTimer();
+            document.getElementById('timer-config').classList.add('hidden');
+            showToast(`Đã đặt ${mins} phút`);
+        }
+
+        function renderTimer() {
+            const m = String(Math.floor(timerLeft / 60)).padStart(2, '0');
+            const s = String(timerLeft % 60).padStart(2, '0');
+            document.getElementById('timer-display').textContent = `${m}:${s}`;
+        }
+
+        function toggleTimer() {
+            if (timerRunning) pauseTimer();
+            else startTimer();
+        }
+
+        function startTimer() {
+            timerRunning = true;
+            document.getElementById('btn-timer-toggle').textContent = 'Tạm dừng';
+            timerInterval = setInterval(() => {
+                if (timerLeft > 0) {
+                    timerLeft--;
+                    stats.todayFocusSec = (stats.todayFocusSec || 0) + 1;
+                    checkStreakMilestone();
+                    save(KEYS.STATS, stats);
+                    renderTimer();
+                    updateStreakUI();
+                } else {
+                    pauseTimer();
+                    showToast('🎉 Hoàn thành phiên học!');
+                }
+            }, 1000);
+        }
+
+        function pauseTimer() {
+            timerRunning = false;
+            clearInterval(timerInterval);
+            timerInterval = null;
+            const btn = document.getElementById('btn-timer-toggle');
+            if (btn) btn.textContent = 'Bắt đầu';
+        }
+
+        function resetTimer() {
+            pauseTimer();
+            timerLeft = timerDuration;
+            renderTimer();
+        }
+
+        function checkStreakMilestone() {
+            const today = new Date().toISOString().slice(0, 10);
+            if (stats.todayDate !== today) {
+                stats.todayDate = today;
+                stats.todayFocusSec = 0;
+            }
+            if (stats.todayFocusSec >= 1200) {
+                if (stats.lastPersonalStreakDate !== today) {
+                    stats.personalStreak = Math.max(1, (stats.personalStreak || 0) + 1);
+                    stats.lastPersonalStreakDate = today;
+                    showToast(`🔥 Chúc mừng! Chuỗi học cá nhân: ${stats.personalStreak} ngày`);
+                }
+                if (currentPartnerLabel !== 'Chế độ tự học' && stats.lastGroupStreakDate !== today) {
+                    stats.groupStreak = Math.max(1, (stats.groupStreak || 0) + 1);
+                    stats.lastGroupStreakDate = today;
+                    showToast(`🤝 Chuỗi học nhóm: ${stats.groupStreak} ngày`);
+                }
+            }
+        }
+
+        function updateStreakUI() {
+            const mins = Math.floor((stats.todayFocusSec || 0) / 60);
+            const pct = Math.min(100, Math.round(((stats.todayFocusSec || 0) / 1200) * 100));
+            document.getElementById('focus-min-done').textContent = Math.min(20, mins);
+            document.getElementById('streak-progress-bar').style.width = `${pct}%`;
+        }
+
+        function toggleMic() {
+            micOn = !micOn;
+            const btn = document.getElementById('btn-mic');
+            btn.className = micOn
+                ? 'px-3 py-2.5 rounded-xl bg-emerald-100 text-emerald-700 text-sm transition'
+                : 'px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm transition';
+            showToast(micOn ? '🎙️ Đã bật Mic' : '🔇 Đã tắt Mic');
+        }
+
+        function renderGoals() {
+            const el = document.getElementById('goals-list');
+            if (!el) return;
+            if (goals.length === 0) {
+                el.innerHTML = `<li class="text-xs text-slate-400">Chưa có mục tiêu nào.</li>`;
+                return;
+            }
+            el.innerHTML = goals.map((g, i) => `
+                <li class="flex items-center gap-2 text-xs">
+                    <input type="checkbox" ${g.done ? 'checked' : ''} onchange="toggleGoal(${i})" class="rounded accent-indigo-600">
+                    <span class="${g.done ? 'line-through text-slate-400' : 'text-slate-700'} flex-1">${esc(g.text)}</span>
+                    <button onclick="removeGoal(${i})" class="text-slate-300 hover:text-rose-500">✕</button>
+                </li>
+            `).join('');
+        }
+
+        function addGoal(e) {
+            e.preventDefault();
+            const inp = document.getElementById('goal-input');
+            const text = inp.value.trim();
+            if (!text) return;
+            goals.push({ text, done: false });
+            save(KEYS.GOALS, goals);
+            inp.value = '';
+            renderGoals();
+        }
+        function toggleGoal(i) {
+            goals[i].done = !goals[i].done;
+            save(KEYS.GOALS, goals);
+            renderGoals();
+        }
+        function removeGoal(i) {
+            goals.splice(i, 1);
+            save(KEYS.GOALS, goals);
+            renderGoals();
+        }
+
+        function toggleChatPanel() {
+            document.getElementById('chat-panel').classList.toggle('hidden');
+        }
+        function appendEmoji(emoji) {
+            const inp = document.getElementById('chat-input');
+            inp.value += emoji;
+            inp.focus();
+        }
+        function renderChat() {
+            const box = document.getElementById('chat-messages');
+            if (!box) return;
+            if (roomMessages.length === 0) {
+                box.innerHTML = `<p class="text-[11px] text-slate-400 text-center py-6">Chưa có tin nhắn. Gửi lời chào đầu tiên!</p>`;
+                return;
+            }
+            box.innerHTML = roomMessages.map(m => `
+                <div class="flex flex-col items-end">
+                    <span class="text-[10px] text-slate-400 mb-0.5">${esc(m.sender)}</span>
+                    <div class="max-w-[85%] px-3 py-1.5 rounded-2xl rounded-br-sm bg-indigo-600 text-white text-xs">${esc(m.text)}</div>
+                </div>
+            `).join('');
+            box.scrollTop = box.scrollHeight;
+        }
+        function sendChatMessage(e) {
+            e.preventDefault();
+            const inp = document.getElementById('chat-input');
+            const text = inp.value.trim();
+            if (!text) return;
+            inp.value = '';
+            const msg = {
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                roomId: getSafeRoomId(currentRoomName),
+                senderId: user ? user.id : 'guest',
+                sender: user ? user.name : 'Bạn',
+                text,
+                ts: Date.now()
+            };
+            roomMessages.push(msg);
+            renderChat();
+            syncChatMessageToFirestore(msg);
+        }
+
+        let unsubRoomChat = null;
+
+        function getSafeRoomId(name) {
+            return String(name || 'general')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '') || 'general';
+        }
+
+        async function syncAccountToFirestore(acc) {
+            const fb = window.fbState;
+            if (!fb?.ready || !fb.user) return;
+            try {
+                const ref = fb.fns.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'sb_accounts', acc.contact);
+                await fb.fns.setDoc(ref, acc);
+            } catch (e) {
+                console.warn('Không thể lưu tài khoản lên Firestore:', e);
+            }
+        }
+
+        async function syncCafeToFirestore(cafe) {
+            const fb = window.fbState;
+            if (!fb?.ready || !fb.user) return;
+            try {
+                const ref = fb.fns.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'sb_partner_cafes', String(cafe.id));
+                await fb.fns.setDoc(ref, cafe);
+            } catch (e) {
+                console.warn('Không thể lưu quán cafe lên Firestore:', e);
+            }
+        }
+
+        async function syncChatMessageToFirestore(msg) {
+            const fb = window.fbState;
+            if (!fb?.ready || !fb.user) return;
+            try {
+                const ref = fb.fns.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'sb_room_messages', msg.id);
+                await fb.fns.setDoc(ref, msg);
+            } catch (e) {
+                console.warn('Không thể gửi tin nhắn lên Firestore:', e);
+            }
+        }
+
+        function subscribeRoomChat(roomName) {
+            if (unsubRoomChat) {
+                unsubRoomChat();
+                unsubRoomChat = null;
+            }
+            const fb = window.fbState;
+            if (!fb?.ready || !fb.user) return;
+            const roomId = getSafeRoomId(roomName);
+            const colRef = fb.fns.collection(fb.db, 'artifacts', fb.appId, 'public', 'data', 'sb_room_messages');
+            unsubRoomChat = fb.fns.onSnapshot(colRef, (snap) => {
+                const list = [];
+                snap.forEach(d => {
+                    const m = d.data();
+                    if (m && m.roomId === roomId) list.push(m);
+                });
+                list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+                roomMessages = list;
+                renderChat();
+            }, (err) => console.warn('Lỗi đồng bộ tin nhắn:', err));
+        }
+
+        window.startFirestoreSync = function () {
+            const fb = window.fbState;
+            if (!fb?.ready || !fb.user) return;
+
+            const accCol = fb.fns.collection(fb.db, 'artifacts', fb.appId, 'public', 'data', 'sb_accounts');
+            fb.fns.onSnapshot(accCol, (snap) => {
+                const merged = { ...accounts };
+                snap.forEach(d => {
+                    const data = d.data();
+                    if (data && data.contact) merged[data.contact] = data;
+                });
+                accounts = merged;
+                save(KEYS.ACCOUNTS, accounts);
+                renderFriends();
+            }, (err) => console.warn('Lỗi đồng bộ tài khoản:', err));
+
+            const cafeCol = fb.fns.collection(fb.db, 'artifacts', fb.appId, 'public', 'data', 'sb_partner_cafes');
+            fb.fns.onSnapshot(cafeCol, (snap) => {
+                const list = [];
+                snap.forEach(d => {
+                    const data = d.data();
+                    if (data && data.name) list.push(data);
+                });
+                if (list.length > 0) {
+                    partnerCafes = list;
+                    save(KEYS.PARTNER_CAFES, partnerCafes);
+                    renderNearby();
+                }
+            }, (err) => console.warn('Lỗi đồng bộ quán cafe:', err));
+
+            if (!document.getElementById('screen-room').classList.contains('hidden')) {
+                subscribeRoomChat(currentRoomName);
+            }
+        };
+
+        window.addEventListener('DOMContentLoaded', () => {
+            if (user) showScreen('hub');
+            else showScreen('auth');
+        });
+    </script>
+</body>
+</html>
